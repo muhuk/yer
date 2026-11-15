@@ -66,7 +66,6 @@ impl BitmapServer {
         }
     }
 
-    // TODO: Test if loading the same path would create two entries.
     pub fn load(
         &self,
         path: impl AsRef<Path>,
@@ -329,5 +328,40 @@ mod tests {
         assert!(result.is_ok());
         let maybe_image: Result<Arc<Image>, BitmapError> = bitmap_server.get(&result.unwrap());
         assert!(maybe_image.is_ok())
+    }
+
+    #[test]
+    fn loading_the_same_file_twice_does_not_create_duplicate_entry() {
+        let file_path: PathBuf = {
+            let mut file_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+            file_path.push(SMILEY_FILE_PATH);
+            file_path
+        };
+
+        let mut app = App::new();
+        app.add_plugins(BitmapPlugin);
+
+        let bitmap_server = app.world().resource::<BitmapServer>();
+
+        // linked images is empty
+        assert_eq!(
+            bitmap_server.data.linked_image_data.read().unwrap().len(),
+            0
+        );
+
+        // we load for the first time
+        assert!(bitmap_server.load(&file_path, LoadMode::Linked).is_ok());
+        assert_eq!(
+            bitmap_server.data.linked_image_data.read().unwrap().len(),
+            1
+        );
+
+        // when we load the same file a second time,
+        // it should not create a second entry.
+        assert!(bitmap_server.load(&file_path, LoadMode::Linked).is_ok());
+        assert_eq!(
+            bitmap_server.data.linked_image_data.read().unwrap().len(),
+            1
+        );
     }
 }
