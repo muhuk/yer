@@ -49,6 +49,9 @@ pub fn load(path: &Path, world: &mut World) -> Result<(), SaveError> {
     assert!(save_container.version == CURRENT_SAVE_VERSION);
     let save_data = SaveV1::from_bytes(&save_container.data)?;
     save_data.bitmaps.replace_in_world(world);
+    // FIXME: We cannot just insert layers blindly.
+    //
+    //        We need to check if the bitmap handle exists.
     layer::LayerBundle::insert_all(world, save_data.layers);
     world.spawn_batch(save_data.preview_regions);
     layer::MaskBundle::insert_all(world, save_data.masks);

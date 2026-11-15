@@ -112,6 +112,8 @@ impl BitmapServer {
         // We can reuse already loaded linked images.
         let old_self = world.remove_resource::<Self>();
 
+        let mut images_to_be_dropped: Vec<BitmapHandle> = vec![];
+
         for bitmap_data in self.data.images.read().unwrap().iter() {
             match bitmap_data {
                 // Embedded images' data are already loaded.
@@ -143,12 +145,18 @@ impl BitmapServer {
                             }
                             Err(err) => {
                                 error!("Failed to load image at '{0:?}': {1}", path, err);
+                                images_to_be_dropped.push(handle.clone());
                             }
                         }
                     }
                 }
             }
         }
+
+        // Remove the entries for linked images not found on disk.
+        self.data.images.write().unwrap().retain(|bitmap_data| {
+            bitmap_data.is_linked() && !images_to_be_dropped.contains(&bitmap_data.handle())
+        });
 
         world.insert_resource(self);
     }
@@ -272,11 +280,17 @@ enum BitmapData {
 }
 
 impl BitmapData {
+    #[inline]
     fn handle(&self) -> BitmapHandle {
         match self {
             Self::Embedded { handle, .. } => handle.clone(),
             Self::Linked { handle, .. } => handle.clone(),
         }
+    }
+
+    #[inline]
+    fn is_linked(&self) -> bool {
+        matches!(self, Self::Linked { .. })
     }
 }
 
@@ -292,6 +306,7 @@ struct BitmapServerData {
 mod tests {
     use super::*;
 
+    const NON_EXISTENT_FILE_PATH: &str = "test_assets/non_existent.png";
     const SMILEY_FILE_PATH: &str = "test_assets/smiley_rgb.png";
 
     #[test]
@@ -328,6 +343,27 @@ mod tests {
         assert!(result.is_ok());
         let maybe_image: Result<Arc<Image>, BitmapError> = bitmap_server.get(&result.unwrap());
         assert!(maybe_image.is_ok())
+    }
+
+    /// This is a useless test, but at least it documents the contract for [BitmapServer].
+    #[test]
+    fn loading_non_existent_file_fails() {
+        let file_path: PathBuf = {
+            let mut file_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+            file_path.push(NON_EXISTENT_FILE_PATH);
+            file_path
+        };
+
+        let mut app = App::new();
+        app.add_plugins(BitmapPlugin);
+
+        let bitmap_server = app.world().resource::<BitmapServer>();
+        let result = bitmap_server.load(&file_path, LoadMode::Linked);
+
+        assert!(matches!(
+            result,
+            Err(BitmapError::ImageLoadError(ImageLoadError::IoError(_)))
+        ));
     }
 
     #[test]
