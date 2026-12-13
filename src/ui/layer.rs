@@ -21,12 +21,18 @@ use bevy::ecs::{query::QueryData, system::SystemParam};
 use bevy::prelude::*;
 use bevy_egui::egui;
 
-use crate::bitmap::{BitmapError, BitmapServer};
+use crate::bitmap::{BitmapError, BitmapServer, LoadMode as BitmapLoadMode};
 use crate::id::{LayerId, MaskId};
-use crate::layer::{self, BitmapRepeatMode, HeightMap};
+use crate::layer::{
+    BitmapRepeatMode, CreateLayerAction, CreateMaskAction, DeleteLayerAction, DeleteMaskAction,
+    HeightMap, HeightMapBitmapUpdateFadeAmountAction, HeightMapBitmapUpdateRepeatMode,
+    HeightMapBitmapUpdateTransformAction, HeightMapConstantUpdateHeightAction, Layer, LayerBundle,
+    LayerOrder, Mask, MaskBundle, MaskCompositionMode, MaskOrder, MaskSource, RenameLayerAction,
+    UpdateLayerAction, UpdateMaskAction, UpdateMaskSourceAction, HEIGHT_RANGE,
+};
 use crate::math::{ApproxEq, Transform2D};
 use crate::theme;
-use crate::undo;
+use crate::undo::PushAction;
 
 use super::dialog::{
     DisplayErrorDialog, DisplayLoadImageDialog, FileDialogClosed, FileDialogResult,
@@ -74,17 +80,17 @@ impl Plugin for LayerUiPlugin {
 pub(super) struct LayerQuery {
     pub entity: Entity,
     pub name: &'static Name,
-    pub layer: &'static layer::Layer,
-    pub layer_order: &'static layer::LayerOrder,
+    pub layer: &'static Layer,
+    pub layer_order: &'static LayerOrder,
     pub layer_ui: &'static mut LayerUi,
-    pub height_map: &'static layer::HeightMap,
+    pub height_map: &'static HeightMap,
     pub height_map_ui: &'static mut HeightMapUi,
     pub is_selected: Has<Selected>,
 }
 
 impl<'w, 's> LayerQueryItem<'w, 's> {
-    fn to_layer_bundle(&self) -> layer::LayerBundle {
-        layer::LayerBundle {
+    fn to_layer_bundle(&self) -> LayerBundle {
+        LayerBundle {
             layer: self.layer.clone(),
             name: self.name.clone(),
             height_map: self.height_map.clone(),
@@ -103,16 +109,16 @@ pub(super) struct Layers<'w, 's> {
 pub(super) struct MaskQuery {
     pub entity: Entity,
     pub child_of: &'static ChildOf,
-    pub mask: &'static layer::Mask,
+    pub mask: &'static Mask,
     pub mask_ui: &'static mut MaskUi,
-    pub mask_order: &'static layer::MaskOrder,
-    pub mask_source: &'static layer::MaskSource,
+    pub mask_order: &'static MaskOrder,
+    pub mask_source: &'static MaskSource,
     pub mask_source_ui: &'static mut MaskSourceUi,
 }
 
 impl<'w, 's> MaskQueryItem<'w, 's> {
-    fn to_mask_bundle(&self) -> layer::MaskBundle {
-        layer::MaskBundle {
+    fn to_mask_bundle(&self) -> MaskBundle {
+        MaskBundle {
             mask: self.mask.clone(),
             mask_source: self.mask_source.clone(),
         }
@@ -131,7 +137,7 @@ impl<'w, 's> Masks<'w, 's> {
     ) -> impl Iterator<Item = MaskQueryItem<'_, '_>> {
         self.masks
             .iter_mut()
-            .sort::<&layer::MaskOrder>()
+            .sort::<&MaskOrder>()
             .filter(move |m| m.child_of.0 == layer)
     }
 }
@@ -144,10 +150,10 @@ pub(super) enum HeightMapUi {
         // TODO: Enable this after converting to ref-images.
         //
         // #[reflect(ignore)]
-        // bitmap: layer::Image,
+        // bitmap: Image,
         fade_amount: f32,
         transform: Transform2D,
-        repeat_mode: layer::BitmapRepeatMode,
+        repeat_mode: BitmapRepeatMode,
         timer: Timer,
     },
     Constant {
@@ -156,10 +162,10 @@ pub(super) enum HeightMapUi {
     },
 }
 
-impl From<&layer::HeightMap> for HeightMapUi {
-    fn from(value: &layer::HeightMap) -> Self {
+impl From<&HeightMap> for HeightMapUi {
+    fn from(value: &HeightMap) -> Self {
         match value {
-            layer::HeightMap::Bitmap {
+            HeightMap::Bitmap {
                 fade_amount,
                 transform,
                 repeat_mode,
@@ -170,7 +176,7 @@ impl From<&layer::HeightMap> for HeightMapUi {
                 repeat_mode: *repeat_mode,
                 timer: Timer::new(LATENCY, TimerMode::Once),
             },
-            layer::HeightMap::Constant(height) => Self::Constant {
+            HeightMap::Constant(height) => Self::Constant {
                 height: *height,
                 timer: Timer::new(LATENCY, TimerMode::Once),
             },
@@ -183,8 +189,8 @@ pub(super) struct LayerUi {
     name: String,
 }
 
-impl From<&layer::Layer> for LayerUi {
-    fn from(layer: &layer::Layer) -> Self {
+impl From<&Layer> for LayerUi {
+    fn from(layer: &Layer) -> Self {
         Self {
             name: layer.name.clone(),
         }
@@ -197,8 +203,8 @@ pub(super) struct MaskUi {
     timer: Timer,
 }
 
-impl From<&layer::Mask> for MaskUi {
-    fn from(mask: &layer::Mask) -> Self {
+impl From<&Mask> for MaskUi {
+    fn from(mask: &Mask) -> Self {
         Self {
             strength: mask.strength,
             timer: Timer::new(LATENCY, TimerMode::Once),
@@ -228,10 +234,10 @@ pub(super) enum MaskSourceUi {
     },
 }
 
-impl From<&layer::MaskSource> for MaskSourceUi {
-    fn from(value: &layer::MaskSource) -> Self {
+impl From<&MaskSource> for MaskSourceUi {
+    fn from(value: &MaskSource) -> Self {
         match value {
-            layer::MaskSource::Circle {
+            MaskSource::Circle {
                 center,
                 falloff_radius,
                 irregularity,
@@ -248,7 +254,7 @@ impl From<&layer::MaskSource> for MaskSourceUi {
                 smoothness: *smoothness,
                 timer: Timer::new(LATENCY, TimerMode::Once),
             },
-            layer::MaskSource::Square {
+            MaskSource::Square {
                 center,
                 falloff_radius,
                 irregularity,
@@ -271,7 +277,7 @@ impl From<&layer::MaskSource> for MaskSourceUi {
 
 #[derive(Component, Debug, Reflect)]
 #[reflect(Component)]
-#[require(layer::Layer)]
+#[require(Layer)]
 pub(super) struct Selected;
 
 // COMMANDS
@@ -304,20 +310,18 @@ fn finalize_add_bitmap_layer_observer(
         FileDialogResult::PickedFile(path) => {
             ui_state_next.set(UiState::Interactive);
 
-            let top_layer_id: Option<crate::id::LayerId> = layers_query
+            let top_layer_id: Option<LayerId> = layers_query
                 .layers
                 .iter()
-                .sort::<&crate::layer::LayerOrder>()
+                .sort::<&LayerOrder>()
                 .last()
                 .map(|l| l.layer.id());
-            match bitmap_server.load(path, crate::bitmap::LoadMode::Linked) {
+            match bitmap_server.load(path, BitmapLoadMode::Linked) {
                 Ok(handle) => {
-                    commands.queue(crate::undo::PushAction::from(
-                        crate::layer::CreateLayerAction::new(
-                            crate::layer::LayerBundle::new_bitmap(handle),
-                            top_layer_id,
-                        ),
-                    ));
+                    commands.queue(PushAction::from(CreateLayerAction::new(
+                        LayerBundle::new_bitmap(handle),
+                        top_layer_id,
+                    )));
                 }
                 Err(e) => {
                     // FIXME: It would be better if `spawn` worked with a Command instead of a World.
@@ -341,7 +345,7 @@ fn finalize_add_bitmap_layer_observer(
 /// Add a LayerUi & a HeightMapUi component to each entity with a Layer component added.
 fn add_layer_ui_system(
     mut commands: Commands,
-    layers: Query<(Entity, &layer::Layer, Option<&layer::HeightMap>), Added<layer::Layer>>,
+    layers: Query<(Entity, &Layer, Option<&HeightMap>), Added<Layer>>,
 ) {
     for (entity, layer, maybe_height_map) in layers.iter() {
         match maybe_height_map {
@@ -360,7 +364,7 @@ fn add_layer_ui_system(
 /// Add an MaskSourceUi component to each entity with a MaskSource added.
 fn add_mask_ui_system(
     mut commands: Commands,
-    mask_query: Query<(Entity, &layer::Mask, &layer::MaskSource), Added<layer::MaskSource>>,
+    mask_query: Query<(Entity, &Mask, &MaskSource), Added<MaskSource>>,
 ) {
     for (entity, mask, mask_source) in mask_query.iter() {
         commands
@@ -371,15 +375,15 @@ fn add_mask_ui_system(
 
 /// Update HeightMap based on UI changes.
 ///
-/// This [HeightMapUi] to [HeightMap](layer::HeightMap) update is triggered only after a short
+/// This [HeightMapUi] to [HeightMap] update is triggered only after a short
 /// duration.  When there are frequent updates to HeightMapUi (such as
 /// dragging the input) only the last one gets triggered.  See [LATENCY].
 ///
-/// See also [HeightMapConstantUpdateHeightAction](layer::HeightMapConstantUpdateHeightAction).
+/// See also [HeightMapConstantUpdateHeightAction].
 fn update_height_map_ui_system(
     mut commands: Commands,
     time: Res<Time<Real>>,
-    mut layers: Query<(&layer::Layer, &layer::HeightMap, &mut HeightMapUi)>,
+    mut layers: Query<(&Layer, &HeightMap, &mut HeightMapUi)>,
 ) {
     for (layer, height_map, mut height_map_ui) in layers.iter_mut() {
         match height_map_ui.as_mut() {
@@ -389,7 +393,7 @@ fn update_height_map_ui_system(
                 repeat_mode,
                 timer,
             } => match height_map {
-                layer::HeightMap::Bitmap {
+                HeightMap::Bitmap {
                     fade_amount: original_fade_amount,
                     transform: original_transform,
                     repeat_mode: original_repeat_mode,
@@ -399,8 +403,8 @@ fn update_height_map_ui_system(
                         timer.tick(time.delta());
 
                         if timer.just_finished() && transform != original_transform {
-                            commands.queue(undo::PushAction::from(
-                                layer::HeightMapBitmapUpdateTransformAction::new(
+                            commands.queue(PushAction::from(
+                                HeightMapBitmapUpdateTransformAction::new(
                                     layer.id(),
                                     original_transform.clone(),
                                     transform.clone(),
@@ -412,8 +416,8 @@ fn update_height_map_ui_system(
                             && !fade_amount.approx_eq(*original_fade_amount, None)
                         {
                             debug!("pushing command");
-                            commands.queue(undo::PushAction::from(
-                                layer::HeightMapBitmapUpdateFadeAmountAction::new(
+                            commands.queue(PushAction::from(
+                                HeightMapBitmapUpdateFadeAmountAction::new(
                                     layer.id(),
                                     *original_fade_amount,
                                     *fade_amount,
@@ -423,27 +427,25 @@ fn update_height_map_ui_system(
                     }
 
                     if repeat_mode != original_repeat_mode {
-                        commands.queue(undo::PushAction::from(
-                            layer::HeightMapBitmapUpdateRepeatMode::new(
-                                layer.id(),
-                                *original_repeat_mode,
-                                *repeat_mode,
-                            ),
-                        ));
+                        commands.queue(PushAction::from(HeightMapBitmapUpdateRepeatMode::new(
+                            layer.id(),
+                            *original_repeat_mode,
+                            *repeat_mode,
+                        )));
                     }
                 }
-                layer::HeightMap::Constant(_) => unreachable!(),
+                HeightMap::Constant(_) => unreachable!(),
             },
             HeightMapUi::Constant { height, timer } => {
                 if !timer.is_finished() {
                     timer.tick(time.delta());
                     match height_map {
-                        layer::HeightMap::Bitmap { .. } => unreachable!(),
+                        HeightMap::Bitmap { .. } => unreachable!(),
 
-                        layer::HeightMap::Constant(original_height) => {
+                        HeightMap::Constant(original_height) => {
                             if timer.just_finished() && !original_height.approx_eq(*height, None) {
-                                commands.queue(undo::PushAction::from(
-                                    layer::HeightMapConstantUpdateHeightAction::new(
+                                commands.queue(PushAction::from(
+                                    HeightMapConstantUpdateHeightAction::new(
                                         layer.id(),
                                         *original_height,
                                         *height,
@@ -462,30 +464,23 @@ fn update_height_map_ui_system(
 fn update_mask_ui_system(
     mut commands: Commands,
     time: Res<Time<Real>>,
-    mut mask_query: Query<(
-        &layer::Mask,
-        &layer::MaskSource,
-        &mut MaskUi,
-        &mut MaskSourceUi,
-    )>,
+    mut mask_query: Query<(&Mask, &MaskSource, &mut MaskUi, &mut MaskSourceUi)>,
 ) {
     for (mask, mask_source, mut mask_ui, mut mask_source_ui) in mask_query.iter_mut() {
         if !mask_ui.timer.is_finished() {
             mask_ui.timer.tick(time.delta());
             if mask_ui.timer.just_finished() && !mask.strength.approx_eq(mask_ui.strength, None) {
-                commands.queue(undo::PushAction::from(
-                    layer::UpdateMaskAction::update_strength(
-                        mask.id(),
-                        mask.strength,
-                        mask_ui.strength,
-                    ),
-                ));
+                commands.queue(PushAction::from(UpdateMaskAction::update_strength(
+                    mask.id(),
+                    mask.strength,
+                    mask_ui.strength,
+                )));
             }
         }
 
         match (mask_source, mask_source_ui.as_mut()) {
             (
-                layer::MaskSource::Circle {
+                MaskSource::Circle {
                     center: original_center,
                     falloff_radius: original_falloff_radius,
                     irregularity: original_irregularity,
@@ -509,19 +504,17 @@ fn update_mask_ui_system(
                     if timer.just_finished()
                         && !original_center.distance(*center).approx_eq(0.0, None)
                     {
-                        commands.queue(undo::PushAction::from(
-                            layer::UpdateMaskSourceAction::update_center(
-                                mask.id(),
-                                *original_center,
-                                *center,
-                            ),
-                        ));
+                        commands.queue(PushAction::from(UpdateMaskSourceAction::update_center(
+                            mask.id(),
+                            *original_center,
+                            *center,
+                        )));
                     }
                     if timer.just_finished()
                         && !original_falloff_radius.approx_eq(*falloff_radius, None)
                     {
-                        commands.queue(undo::PushAction::from(
-                            layer::UpdateMaskSourceAction::update_falloff_radius(
+                        commands.queue(PushAction::from(
+                            UpdateMaskSourceAction::update_falloff_radius(
                                 mask.id(),
                                 *original_falloff_radius,
                                 *falloff_radius,
@@ -531,8 +524,8 @@ fn update_mask_ui_system(
                     if timer.just_finished()
                         && !original_irregularity.approx_eq(*irregularity, None)
                     {
-                        commands.queue(undo::PushAction::from(
-                            layer::UpdateMaskSourceAction::update_irregularity(
+                        commands.queue(PushAction::from(
+                            UpdateMaskSourceAction::update_irregularity(
                                 mask.id(),
                                 *original_irregularity,
                                 *irregularity,
@@ -540,26 +533,22 @@ fn update_mask_ui_system(
                         ));
                     }
                     if timer.just_finished() && !original_radius.approx_eq(*radius, None) {
-                        commands.queue(undo::PushAction::from(
-                            layer::UpdateMaskSourceAction::update_radius(
-                                mask.id(),
-                                *original_radius,
-                                *radius,
-                            ),
-                        ));
+                        commands.queue(PushAction::from(UpdateMaskSourceAction::update_radius(
+                            mask.id(),
+                            *original_radius,
+                            *radius,
+                        )));
                     }
                     if timer.just_finished() && !original_rotation.approx_eq(*rotation, None) {
-                        commands.queue(undo::PushAction::from(
-                            layer::UpdateMaskSourceAction::update_rotation(
-                                mask.id(),
-                                *original_rotation,
-                                *rotation,
-                            ),
-                        ));
+                        commands.queue(PushAction::from(UpdateMaskSourceAction::update_rotation(
+                            mask.id(),
+                            *original_rotation,
+                            *rotation,
+                        )));
                     }
                     if timer.just_finished() && !original_smoothness.approx_eq(*smoothness, None) {
-                        commands.queue(undo::PushAction::from(
-                            layer::UpdateMaskSourceAction::update_smoothness(
+                        commands.queue(PushAction::from(
+                            UpdateMaskSourceAction::update_smoothness(
                                 mask.id(),
                                 *original_smoothness,
                                 *smoothness,
@@ -568,9 +557,9 @@ fn update_mask_ui_system(
                     }
                 }
             }
-            (layer::MaskSource::Circle { .. }, _) => unreachable!(),
+            (MaskSource::Circle { .. }, _) => unreachable!(),
             (
-                layer::MaskSource::Square {
+                MaskSource::Square {
                     center: original_center,
                     falloff_radius: original_falloff_radius,
                     irregularity: original_irregularity,
@@ -595,19 +584,17 @@ fn update_mask_ui_system(
                     if timer.just_finished()
                         && !original_center.distance(*center).approx_eq(0.0, None)
                     {
-                        commands.queue(undo::PushAction::from(
-                            layer::UpdateMaskSourceAction::update_center(
-                                mask.id(),
-                                *original_center,
-                                *center,
-                            ),
-                        ));
+                        commands.queue(PushAction::from(UpdateMaskSourceAction::update_center(
+                            mask.id(),
+                            *original_center,
+                            *center,
+                        )));
                     }
                     if timer.just_finished()
                         && !original_falloff_radius.approx_eq(*falloff_radius, None)
                     {
-                        commands.queue(undo::PushAction::from(
-                            layer::UpdateMaskSourceAction::update_falloff_radius(
+                        commands.queue(PushAction::from(
+                            UpdateMaskSourceAction::update_falloff_radius(
                                 mask.id(),
                                 *original_falloff_radius,
                                 *falloff_radius,
@@ -617,8 +604,8 @@ fn update_mask_ui_system(
                     if timer.just_finished()
                         && !original_irregularity.approx_eq(*irregularity, None)
                     {
-                        commands.queue(undo::PushAction::from(
-                            layer::UpdateMaskSourceAction::update_irregularity(
+                        commands.queue(PushAction::from(
+                            UpdateMaskSourceAction::update_irregularity(
                                 mask.id(),
                                 *original_irregularity,
                                 *irregularity,
@@ -626,26 +613,22 @@ fn update_mask_ui_system(
                         ));
                     }
                     if timer.just_finished() && !original_size.approx_eq(*size, None) {
-                        commands.queue(undo::PushAction::from(
-                            layer::UpdateMaskSourceAction::update_size(
-                                mask.id(),
-                                *original_size,
-                                *size,
-                            ),
-                        ));
+                        commands.queue(PushAction::from(UpdateMaskSourceAction::update_size(
+                            mask.id(),
+                            *original_size,
+                            *size,
+                        )));
                     }
                     if timer.just_finished() && !original_rotation.approx_eq(*rotation, None) {
-                        commands.queue(undo::PushAction::from(
-                            layer::UpdateMaskSourceAction::update_rotation(
-                                mask.id(),
-                                *original_rotation,
-                                *rotation,
-                            ),
-                        ));
+                        commands.queue(PushAction::from(UpdateMaskSourceAction::update_rotation(
+                            mask.id(),
+                            *original_rotation,
+                            *rotation,
+                        )));
                     }
                     if timer.just_finished() && !original_smoothness.approx_eq(*smoothness, None) {
-                        commands.queue(undo::PushAction::from(
-                            layer::UpdateMaskSourceAction::update_smoothness(
+                        commands.queue(PushAction::from(
+                            UpdateMaskSourceAction::update_smoothness(
                                 mask.id(),
                                 *original_smoothness,
                                 *smoothness,
@@ -654,20 +637,20 @@ fn update_mask_ui_system(
                     }
                 }
             }
-            (layer::MaskSource::Square { .. }, _) => unreachable!(),
+            (MaskSource::Square { .. }, _) => unreachable!(),
         }
     }
 }
 
 /// Update HeightMapUi based on changes to HeightMap.
 ///
-/// This gets triggered when undo/redo changes [HeightMap](layer::HeightMap).
+/// This gets triggered when undo/redo changes [HeightMap].
 fn reset_height_map_ui_system(
-    mut layers: Query<(&layer::HeightMap, &mut HeightMapUi), Changed<layer::HeightMap>>,
+    mut layers: Query<(&HeightMap, &mut HeightMapUi), Changed<HeightMap>>,
 ) {
     for (height_map, mut height_map_ui) in layers.iter_mut() {
         match height_map {
-            layer::HeightMap::Bitmap {
+            HeightMap::Bitmap {
                 // bitmap: original_bitmap,
                 fade_amount: original_fade_amount,
                 transform: original_transform,
@@ -689,7 +672,7 @@ fn reset_height_map_ui_system(
                     unreachable!()
                 }
             }
-            layer::HeightMap::Constant(original_height) => {
+            HeightMap::Constant(original_height) => {
                 if let HeightMapUi::Constant { height, timer } = height_map_ui.as_mut() {
                     *height = *original_height;
                     timer.pause();
@@ -703,14 +686,14 @@ fn reset_height_map_ui_system(
 
 /// Update MaskSourceUi based on changes to MaskSource.
 ///
-/// This gets triggered when undo/redo changes [MaskSource](layer::MaskSource).
+/// This gets triggered when undo/redo changes [MaskSource].
 fn reset_mask_ui_system(
-    mut mask_query: Query<(&layer::MaskSource, &mut MaskSourceUi), Changed<layer::MaskSource>>,
+    mut mask_query: Query<(&MaskSource, &mut MaskSourceUi), Changed<MaskSource>>,
 ) {
     for (mask_source, mut mask_source_ui) in mask_query.iter_mut() {
         match (mask_source, mask_source_ui.as_mut()) {
             (
-                layer::MaskSource::Circle {
+                MaskSource::Circle {
                     center: original_center,
                     falloff_radius: original_falloff_radius,
                     irregularity: original_irregularity,
@@ -737,9 +720,9 @@ fn reset_mask_ui_system(
                 *smoothness = *original_smoothness;
                 timer.pause();
             }
-            (layer::MaskSource::Circle { .. }, _) => unreachable!(),
+            (MaskSource::Circle { .. }, _) => unreachable!(),
             (
-                layer::MaskSource::Square {
+                MaskSource::Square {
                     center: original_center,
                     falloff_radius: original_falloff_radius,
                     irregularity: original_irregularity,
@@ -766,7 +749,7 @@ fn reset_mask_ui_system(
                 *smoothness = *original_smoothness;
                 timer.pause();
             }
-            (layer::MaskSource::Square { .. }, _) => unreachable!(),
+            (MaskSource::Square { .. }, _) => unreachable!(),
         }
     }
 }
@@ -808,12 +791,12 @@ fn draw_ui_for_layer_common_bottom(
             .map(|(_, m)| m.mask.id().clone());
 
         if ui.button("Add circle mask").clicked() {
-            let mask_bundle: layer::MaskBundle = layer::MaskBundle {
-                mask: layer::Mask::default(),
-                mask_source: layer::MaskSource::circle(),
+            let mask_bundle: MaskBundle = MaskBundle {
+                mask: Mask::default(),
+                mask_source: MaskSource::circle(),
             };
             let layer_id: LayerId = layer_query_item.layer.id();
-            commands.queue(undo::PushAction::from(layer::CreateMaskAction::new(
+            commands.queue(PushAction::from(CreateMaskAction::new(
                 mask_bundle,
                 layer_id,
                 topmost_mask_id,
@@ -821,12 +804,12 @@ fn draw_ui_for_layer_common_bottom(
         }
 
         if ui.button("Add square mask").clicked() {
-            let mask_bundle: layer::MaskBundle = layer::MaskBundle {
-                mask: layer::Mask::default(),
-                mask_source: layer::MaskSource::square(),
+            let mask_bundle: MaskBundle = MaskBundle {
+                mask: Mask::default(),
+                mask_source: MaskSource::square(),
             };
             let layer_id: LayerId = layer_query_item.layer.id();
-            commands.queue(undo::PushAction::from(layer::CreateMaskAction::new(
+            commands.queue(PushAction::from(CreateMaskAction::new(
                 mask_bundle,
                 layer_id,
                 topmost_mask_id,
@@ -871,7 +854,7 @@ fn draw_ui_for_layer_common_top(
         if output.response.lost_focus()
             && layer_query_item.layer_ui.name != layer_query_item.layer.name
         {
-            commands.queue(undo::PushAction::from(layer::RenameLayerAction::new(
+            commands.queue(PushAction::from(RenameLayerAction::new(
                 layer_query_item.layer.id(),
                 &layer_query_item.layer.name,
                 &layer_query_item.layer_ui.name,
@@ -885,9 +868,9 @@ fn draw_ui_for_layer_common_top(
                 if ui.toggle_value(&mut layer_preview, "Preview").changed()
                     && layer_preview != layer_query_item.layer.enable_preview
                 {
-                    commands.queue(undo::PushAction::from(
-                        layer::UpdateLayerAction::toggle_enable_preview(layer_query_item.layer),
-                    ));
+                    commands.queue(PushAction::from(UpdateLayerAction::toggle_enable_preview(
+                        layer_query_item.layer,
+                    )));
                 }
             }
             {
@@ -895,19 +878,19 @@ fn draw_ui_for_layer_common_top(
                 if ui.toggle_value(&mut layer_baking, "Bake").changed()
                     && layer_baking != layer_query_item.layer.enable_baking
                 {
-                    commands.queue(undo::PushAction::from(
-                        layer::UpdateLayerAction::toggle_enable_baking(layer_query_item.layer),
-                    ));
+                    commands.queue(PushAction::from(UpdateLayerAction::toggle_enable_baking(
+                        layer_query_item.layer,
+                    )));
                 }
             }
             ui.separator();
             if ui.button("Delete").clicked() {
-                let masks: Vec<layer::MaskBundle> = masks_query
+                let masks: Vec<MaskBundle> = masks_query
                     .masks_for_layer(layer_query_item.entity)
                     .map(|m| m.to_mask_bundle())
                     .collect();
 
-                commands.queue(undo::PushAction::from(layer::DeleteLayerAction::new(
+                commands.queue(PushAction::from(DeleteLayerAction::new(
                     layer_query_item.to_layer_bundle(),
                     masks,
                     parent_layer_id,
@@ -991,7 +974,7 @@ fn draw_ui_for_constant_layer(ui: &mut egui::Ui, height_map_ui: &mut HeightMapUi
                     egui::Layout::centered_and_justified(egui::Direction::LeftToRight),
                     |ui| {
                         if let Some(new_height) =
-                            draw_ui_editable_f32(Some(layer::HEIGHT_RANGE), None, ui, *height)
+                            draw_ui_editable_f32(Some(HEIGHT_RANGE), None, ui, *height)
                         {
                             *height = new_height;
                             timer.unpause();
@@ -1019,7 +1002,7 @@ pub fn draw_ui_for_layers(
         let top_layer_id: Option<LayerId> = layers_query
             .layers
             .iter()
-            .sort::<&layer::LayerOrder>()
+            .sort::<&LayerOrder>()
             .last()
             .map(|l| l.layer.id());
 
@@ -1031,15 +1014,15 @@ pub fn draw_ui_for_layers(
         }
 
         if ui.button("New Layer").clicked() {
-            commands.queue(undo::PushAction::from(layer::CreateLayerAction::new(
-                layer::LayerBundle::new_constant(),
+            commands.queue(PushAction::from(CreateLayerAction::new(
+                LayerBundle::new_constant(),
                 top_layer_id,
             )));
         }
         {
             let layer_ids: Vec<LayerId> = layers_query
                 .iter()
-                .sort::<&layer::LayerOrder>()
+                .sort::<&LayerOrder>()
                 .rev()
                 .map(|l| l.layer.id())
                 .collect();
@@ -1047,7 +1030,7 @@ pub fn draw_ui_for_layers(
             // (last applied) layer on top.
             for (idx, mut l) in layers_query
                 .iter_mut()
-                .sort::<&layer::LayerOrder>()
+                .sort::<&LayerOrder>()
                 .rev()
                 .enumerate()
             {
@@ -1174,16 +1157,17 @@ fn draw_ui_for_mask(
             if ui.toggle_value(&mut is_enabled, "Enabled").changed()
                 && is_enabled != mask.mask.is_enabled
             {
-                commands.queue(undo::PushAction::from(
-                    layer::UpdateMaskAction::toggle_enabled(mask.mask.id(), is_enabled),
-                ));
+                commands.queue(PushAction::from(UpdateMaskAction::toggle_enabled(
+                    mask.mask.id(),
+                    is_enabled,
+                )));
             }
             if ui.button("Delete").clicked() {
-                let mask_bundle = layer::MaskBundle {
+                let mask_bundle = MaskBundle {
                     mask: mask.mask.clone(),
                     mask_source: mask.mask_source.clone(),
                 };
-                commands.queue(undo::PushAction::from(layer::DeleteMaskAction::new(
+                commands.queue(PushAction::from(DeleteMaskAction::new(
                     mask_bundle,
                     layer_id,
                     previous_mask_id,
@@ -1391,17 +1375,15 @@ fn draw_ui_for_mask(
                 ui.label("Composition Mode:");
 
                 let mut mode_edited = mask.mask.composition_mode;
-                for mode in layer::MaskCompositionMode::ITEMS.into_iter() {
+                for mode in MaskCompositionMode::ITEMS.into_iter() {
                     ui.selectable_value(&mut mode_edited, mode, mode.to_string());
                 }
                 if mode_edited != mask.mask.composition_mode {
-                    commands.queue(undo::PushAction::from(
-                        layer::UpdateMaskAction::change_composition_mode(
-                            mask.mask.id(),
-                            mask.mask.composition_mode,
-                            mode_edited,
-                        ),
-                    ));
+                    commands.queue(PushAction::from(UpdateMaskAction::change_composition_mode(
+                        mask.mask.id(),
+                        mask.mask.composition_mode,
+                        mode_edited,
+                    )));
                 }
             });
         }

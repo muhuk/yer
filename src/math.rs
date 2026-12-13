@@ -14,8 +14,6 @@
 // You should have received a copy of the GNU General Public License along
 // with Yer.  If not, see <https://www.gnu.org/licenses/>.
 
-use std::f32;
-
 use bevy::math::{Rot2, Vec2};
 use bevy::reflect::Reflect;
 use serde::{Deserialize, Serialize};
