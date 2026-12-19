@@ -24,9 +24,13 @@ use thiserror::Error;
 
 use crate::id::BitmapId;
 
+mod handle;
 mod img;
+mod thumbnail;
 
 pub use self::img::{Image, ImageLoadError};
+pub use handle::BitmapHandle;
+pub use thumbnail::Thumbnails;
 
 // PLUGIN
 
@@ -35,6 +39,8 @@ pub struct BitmapPlugin;
 impl Plugin for BitmapPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<BitmapServer>();
+
+        app.add_plugins(thumbnail::ThumbnailPlugin);
     }
 }
 
@@ -64,6 +70,44 @@ impl BitmapServer {
                 }
             }
         }
+    }
+
+    pub fn get_name(&self, handle: &BitmapHandle) -> Result<String, BitmapError> {
+        match self.get_load_mode(handle)? {
+            LoadMode::Embedded => unimplemented!(),
+            LoadMode::Linked => {
+                let bitmap_data = self
+                    .data
+                    .images
+                    .read()?
+                    .iter()
+                    .find(|data| data.handle() == *handle)
+                    .cloned()
+                    .ok_or(BitmapError::InvalidHandle(handle.clone()))?;
+                let file_name = bitmap_data
+                    .path()
+                    .file_name()
+                    .map(|file_name| file_name.to_str())
+                    .flatten()
+                    // FIXME: Either raise an error or move the constant to
+                    //        constants.
+                    .unwrap_or("Unnamed")
+                    .to_string();
+                Ok(file_name)
+            }
+        }
+    }
+
+    pub fn handles(&self) -> Result<Vec<BitmapHandle>, BitmapError> {
+        // Copying here is a bit unfortunate, since this function will be called
+        // frequently, and most of the time it will return exactly the same result.
+        //
+        // However the alternative is to return an iterator that owns the lock,
+        // this way the lock will be held longer and any potential write while the
+        // iterator is around will be blocked.
+        let images = self.data.images.read()?;
+        let handles: Vec<BitmapHandle> = images.iter().map(|i| i.handle()).collect();
+        Ok(handles)
     }
 
     pub fn load(
@@ -192,7 +236,7 @@ impl BitmapServer {
             .images
             .read()?
             .iter()
-            .find(|&data| data.handle() == *handle)
+            .find(|data| data.handle() == *handle)
             .map(|data| match data {
                 BitmapData::Embedded { .. } => LoadMode::Embedded,
                 BitmapData::Linked { .. } => LoadMode::Linked,
@@ -255,11 +299,6 @@ impl<T> From<PoisonError<T>> for BitmapError {
     }
 }
 
-#[derive(Clone, Debug, Deserialize, Eq, Hash, PartialEq, Reflect, Serialize)]
-pub struct BitmapHandle {
-    id: Arc<BitmapId>,
-}
-
 #[derive(Clone, Copy, Debug, Default, Reflect)]
 pub enum LoadMode {
     Embedded,
@@ -267,7 +306,7 @@ pub enum LoadMode {
     Linked,
 }
 
-#[derive(Debug, Deserialize, PartialEq, Reflect, Serialize)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Reflect, Serialize)]
 enum BitmapData {
     Embedded {
         handle: BitmapHandle,
@@ -291,6 +330,14 @@ impl BitmapData {
     #[inline]
     fn is_linked(&self) -> bool {
         matches!(self, Self::Linked { .. })
+    }
+
+    #[inline]
+    fn path(&self) -> &PathBuf {
+        match self {
+            Self::Embedded { original_path, .. } => original_path,
+            Self::Linked { path, .. } => path,
+        }
     }
 }
 

@@ -16,6 +16,7 @@
 
 use bevy::prelude::*;
 
+use crate::bitmap::BitmapHandle;
 use crate::id::LayerId;
 use crate::math::{ApproxEq, Transform2D};
 use crate::undo::{Action, ReflectAction};
@@ -141,6 +142,53 @@ impl Action for DeleteLayerAction {
 
 #[derive(Debug, Reflect)]
 #[reflect(Action)]
+pub struct HeightMapBitmapChangeBitmapAction {
+    layer_id: LayerId,
+    old_bitmap_handle: BitmapHandle,
+    new_bitmap_handle: BitmapHandle,
+}
+
+impl HeightMapBitmapChangeBitmapAction {
+    pub fn new(
+        layer_id: LayerId,
+        old_bitmap_handle: BitmapHandle,
+        new_bitmap_handle: BitmapHandle,
+    ) -> Self {
+        Self {
+            layer_id,
+            old_bitmap_handle,
+            new_bitmap_handle,
+        }
+    }
+}
+
+impl Action for HeightMapBitmapChangeBitmapAction {
+    fn apply(&self, world: &mut World) {
+        world
+            .query::<(&Layer, &mut HeightMap)>()
+            .iter_mut(world)
+            .find(|(layer, _)| layer.id() == self.layer_id)
+            .map(|(_, mut height_map)| match height_map.as_mut() {
+                HeightMap::Bitmap { bitmap_handle, .. } => {
+                    *bitmap_handle = self.new_bitmap_handle.clone();
+                }
+                HeightMap::Constant(..) => unreachable!(),
+            })
+            .expect(&format!("Layer with id {} not found.", self.layer_id));
+    }
+
+    fn revert(&self, world: &mut World) {
+        HeightMapBitmapChangeBitmapAction {
+            layer_id: self.layer_id,
+            old_bitmap_handle: self.new_bitmap_handle.clone(),
+            new_bitmap_handle: self.old_bitmap_handle.clone(),
+        }
+        .apply(world);
+    }
+}
+
+#[derive(Debug, Reflect)]
+#[reflect(Action)]
 pub struct HeightMapBitmapUpdateFadeAmountAction {
     layer_id: LayerId,
     old_fade_amount: f32,
@@ -165,7 +213,7 @@ impl Action for HeightMapBitmapUpdateFadeAmountAction {
             .find(|(layer, _)| layer.id() == self.layer_id)
             .map(|(_, mut height_map)| match height_map.as_mut() {
                 HeightMap::Bitmap { fade_amount, .. } => {
-                    *fade_amount = self.new_fade_amount.clone();
+                    *fade_amount = self.new_fade_amount;
                 }
                 HeightMap::Constant(..) => unreachable!(),
             })

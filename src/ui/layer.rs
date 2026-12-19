@@ -21,14 +21,17 @@ use bevy::ecs::{query::QueryData, system::SystemParam};
 use bevy::prelude::*;
 use bevy_egui::egui;
 
-use crate::bitmap::{BitmapError, BitmapServer, LoadMode as BitmapLoadMode};
+use crate::bitmap::{
+    BitmapError, BitmapHandle, BitmapServer, LoadMode as BitmapLoadMode, Thumbnails,
+};
 use crate::id::{LayerId, MaskId};
 use crate::layer::{
     BitmapRepeatMode, CreateLayerAction, CreateMaskAction, DeleteLayerAction, DeleteMaskAction,
-    HeightMap, HeightMapBitmapUpdateFadeAmountAction, HeightMapBitmapUpdateRepeatMode,
-    HeightMapBitmapUpdateTransformAction, HeightMapConstantUpdateHeightAction, Layer, LayerBundle,
-    LayerOrder, Mask, MaskBundle, MaskCompositionMode, MaskOrder, MaskSource, RenameLayerAction,
-    UpdateLayerAction, UpdateMaskAction, UpdateMaskSourceAction, HEIGHT_RANGE,
+    HeightMap, HeightMapBitmapChangeBitmapAction, HeightMapBitmapUpdateFadeAmountAction,
+    HeightMapBitmapUpdateRepeatMode, HeightMapBitmapUpdateTransformAction,
+    HeightMapConstantUpdateHeightAction, Layer, LayerBundle, LayerOrder, Mask, MaskBundle,
+    MaskCompositionMode, MaskOrder, MaskSource, RenameLayerAction, UpdateLayerAction,
+    UpdateMaskAction, UpdateMaskSourceAction, HEIGHT_RANGE,
 };
 use crate::math::{ApproxEq, Transform2D};
 use crate::theme;
@@ -147,10 +150,7 @@ impl<'w, 's> Masks<'w, 's> {
 #[derive(Component, Debug, Reflect)]
 pub(super) enum HeightMapUi {
     Bitmap {
-        // TODO: Enable this after converting to ref-images.
-        //
-        // #[reflect(ignore)]
-        // bitmap: Image,
+        bitmap_handle: BitmapHandle,
         fade_amount: f32,
         transform: Transform2D,
         repeat_mode: BitmapRepeatMode,
@@ -166,11 +166,13 @@ impl From<&HeightMap> for HeightMapUi {
     fn from(value: &HeightMap) -> Self {
         match value {
             HeightMap::Bitmap {
+                bitmap_handle,
                 fade_amount,
                 transform,
                 repeat_mode,
                 ..
             } => Self::Bitmap {
+                bitmap_handle: bitmap_handle.clone(),
                 fade_amount: *fade_amount,
                 transform: transform.clone(),
                 repeat_mode: *repeat_mode,
@@ -388,12 +390,14 @@ fn update_height_map_ui_system(
     for (layer, height_map, mut height_map_ui) in layers.iter_mut() {
         match height_map_ui.as_mut() {
             HeightMapUi::Bitmap {
+                bitmap_handle,
                 fade_amount,
                 transform,
                 repeat_mode,
                 timer,
             } => match height_map {
                 HeightMap::Bitmap {
+                    bitmap_handle: original_bitmap_handle,
                     fade_amount: original_fade_amount,
                     transform: original_transform,
                     repeat_mode: original_repeat_mode,
@@ -424,6 +428,14 @@ fn update_height_map_ui_system(
                                 ),
                             ));
                         }
+                    }
+
+                    if bitmap_handle != original_bitmap_handle {
+                        commands.queue(PushAction::from(HeightMapBitmapChangeBitmapAction::new(
+                            layer.id(),
+                            original_bitmap_handle.clone(),
+                            bitmap_handle.clone(),
+                        )));
                     }
 
                     if repeat_mode != original_repeat_mode {
@@ -651,19 +663,21 @@ fn reset_height_map_ui_system(
     for (height_map, mut height_map_ui) in layers.iter_mut() {
         match height_map {
             HeightMap::Bitmap {
-                // bitmap: original_bitmap,
+                bitmap_handle: original_bitmap_handle,
                 fade_amount: original_fade_amount,
                 transform: original_transform,
                 repeat_mode: original_repeat_mode,
                 ..
             } => {
                 if let HeightMapUi::Bitmap {
+                    bitmap_handle,
                     fade_amount,
                     transform,
                     repeat_mode,
                     timer,
                 } = height_map_ui.as_mut()
                 {
+                    *bitmap_handle = original_bitmap_handle.clone();
                     *fade_amount = *original_fade_amount;
                     *transform = original_transform.clone();
                     *repeat_mode = *original_repeat_mode;
@@ -906,26 +920,55 @@ fn draw_ui_for_bitmap_layer(
     height_map: &HeightMap,
     height_map_ui: &mut HeightMapUi,
     layer_id: LayerId,
+    thumbnails: &Thumbnails,
 ) {
     match height_map_ui {
         HeightMapUi::Bitmap {
+            bitmap_handle,
             fade_amount,
             transform,
             repeat_mode,
             timer,
         } => {
-            let size = {
-                if let HeightMap::Bitmap {
-                    bitmap_handle,
-                    transform,
-                    ..
-                } = height_map
-                {
-                    bitmap_server.get(bitmap_handle).unwrap().size().as_vec2() * transform.scale
-                } else {
-                    unreachable!()
+            ui.horizontal(|ui| {
+                let handles = bitmap_server.handles().unwrap();
+                let mut selected: usize = handles
+                    .iter()
+                    .enumerate()
+                    .find(|(_, handle)| *handle == bitmap_handle)
+                    .map(|(idx, _)| idx)
+                    .unwrap();
+
+                ui.label("Image:");
+                let result = egui::ComboBox::from_id_salt(("image", layer_id)).show_index(
+                    ui,
+                    &mut selected,
+                    handles.len(),
+                    |idx| {
+                        let handle = &handles[idx];
+
+                        // TODO: Replace the return value with this tuple when we upgrade the
+                        //       bevy_egui, and egui.  Current version does not support
+                        //       image + text.
+                        //
+                        //       let thumbnail = thumbnails.get(handle);
+                        //       (
+                        //           egui::Image::from_texture(egui::load::SizedTexture::new(
+                        //               thumbnail,
+                        //               [64.0, 64.0],
+                        //           )),
+                        //           bitmap_server.get_name(handle).unwrap(),
+                        //       )
+                        bitmap_server.get_name(handle).unwrap()
+                    },
+                );
+
+                if result.changed() {
+                    *bitmap_handle = handles[selected].clone();
                 }
-            };
+            });
+
+            let size = bitmap_server.get(bitmap_handle).unwrap().size().as_vec2() * transform.scale;
 
             if let Some(new_transform) = draw_ui_for_transform_2d(ui, transform) {
                 *transform = new_transform;
@@ -937,7 +980,7 @@ fn draw_ui_for_bitmap_layer(
             });
 
             ui.horizontal(|ui| {
-                ui.label("Repeat mode");
+                ui.label("Repeat mode:");
                 egui::ComboBox::from_id_salt(("repeat_mode", layer_id))
                     .selected_text(repeat_mode.to_string())
                     .show_ui(ui, |ui| {
@@ -948,7 +991,7 @@ fn draw_ui_for_bitmap_layer(
             });
             if *repeat_mode == BitmapRepeatMode::Fade {
                 ui.horizontal(|ui| {
-                    ui.label("Fade amount");
+                    ui.label("Fade amount:");
                     if let Some(new_fade_amount) =
                         draw_ui_editable_f32(Some(ZERO_TO_ONE), None, ui, *fade_amount)
                     {
@@ -995,6 +1038,7 @@ pub fn draw_ui_for_layers(
     ui: &mut egui::Ui,
     layers_query: &mut Layers,
     masks_query: &mut Masks,
+    thumbnails: &Thumbnails,
 ) {
     egui::containers::ScrollArea::vertical().show(ui, |ui| {
         ui.heading("Layers");
@@ -1043,6 +1087,7 @@ pub fn draw_ui_for_layers(
                     masks_query,
                     &mut l,
                     parent_layer_id,
+                    thumbnails,
                 );
             }
         }
@@ -1057,6 +1102,7 @@ fn draw_ui_for_layer(
     masks_query: &mut Masks,
     layer_query_item: &mut LayerQueryItem,
     parent_layer_id: Option<LayerId>,
+    thumbnails: &Thumbnails,
 ) {
     let mut frame = egui::containers::Frame::group(ui.style());
     if layer_query_item.is_selected {
@@ -1103,6 +1149,7 @@ fn draw_ui_for_layer(
                                 layer_query_item.height_map,
                                 layer_query_item.height_map_ui.as_mut(),
                                 layer_query_item.layer.id(),
+                                thumbnails,
                             );
                             ui.separator();
                             draw_ui_for_layer_common_bottom(

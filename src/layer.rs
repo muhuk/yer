@@ -25,10 +25,10 @@ mod context;
 mod mask;
 
 pub use actions::{
-    CreateLayerAction, DeleteLayerAction, HeightMapBitmapUpdateFadeAmountAction,
-    HeightMapBitmapUpdateRepeatMode, HeightMapBitmapUpdateTransformAction,
-    HeightMapConstantUpdateHeightAction, RenameLayerAction, SwitchLayerPositionsAction,
-    UpdateLayerAction,
+    CreateLayerAction, DeleteLayerAction, HeightMapBitmapChangeBitmapAction,
+    HeightMapBitmapUpdateFadeAmountAction, HeightMapBitmapUpdateRepeatMode,
+    HeightMapBitmapUpdateTransformAction, HeightMapConstantUpdateHeightAction, RenameLayerAction,
+    SwitchLayerPositionsAction, UpdateLayerAction,
 };
 pub use components::{
     BitmapRepeatMode, HeightMap, Layer, LayerBundle, LayerOrder, NeedsLayerOrderNormalization,

@@ -55,6 +55,16 @@ pub struct EguiTheme {
 }
 
 impl EguiTheme {
+    // FIXME: We're using a strong handle here, we should be dropping the previous image.
+    //
+    //        To remove the previous image we need the Handle<Image> for it, which we do not
+    //        store anywhere now.
+    //
+    //        We should also be uisng `set_icon_atlas` in `from_world`, see below.
+    //
+    //        Theme::icon_atlas is a Handle<Image>, but then it doesn't matter too much since
+    //        premultiplying changes the image.  Would be nice to directly run premultiplying,
+    //        instead of using a system, but the image may not yet be loaded.
     fn set_icon_atlas(&mut self, egui_user_textures: &mut EguiUserTextures, handle: Handle<Image>) {
         let texture_id = egui_user_textures.add_image(EguiTextureHandle::Strong(handle));
         self.icon_atlas = texture_id;

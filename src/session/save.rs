@@ -48,6 +48,7 @@ pub fn load(path: &Path, world: &mut World) -> Result<(), SaveError> {
         .map(|bytes| SaveContainer::from_bytes(&bytes))??;
     assert!(save_container.version == CURRENT_SAVE_VERSION);
     let save_data = SaveV1::from_bytes(&save_container.data)?;
+    // TODO: Make sure we are re-using thumbnails too.
     save_data.bitmaps.replace_in_world(world);
     // FIXME: We cannot just insert layers blindly.
     //

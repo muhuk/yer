@@ -22,7 +22,7 @@ use bevy_egui::{EguiContext, PrimaryEguiContext};
 #[cfg(feature = "inspector")]
 use bevy_inspector_egui::{bevy_inspector, DefaultInspectorConfigPlugin};
 
-use crate::bitmap::BitmapServer;
+use crate::bitmap::{BitmapServer, Thumbnails};
 use crate::constants;
 use crate::layer as crate_layer;
 use crate::session;
@@ -44,9 +44,13 @@ pub struct UiPlugin;
 
 impl Plugin for UiPlugin {
     fn build(&self, app: &mut App) {
+        if !app.is_plugin_added::<EguiPlugin>() {
+            // Do not configure Egui plugin here, do it in main if necessary.
+            app.add_plugins(EguiPlugin::default());
+        }
+
         app.register_type::<UiState>()
             .add_plugins((
-                EguiPlugin::default(),
                 dialog::UiDialogPlugin,
                 egui_ext::UiBevyExtPlugin,
                 layer::LayerUiPlugin,
@@ -226,6 +230,7 @@ fn draw_ui_panels_system(
     session: Res<session::Session>,
     theme: Res<theme::Theme>,
     theme_colors: Res<Assets<theme::ThemeColors>>,
+    thumbnails: Res<Thumbnails>,
     undo_stack: Res<undo::UndoStack>,
 ) -> Result<(), BevyError> {
     let ctx = contexts.ctx_mut()?;
@@ -268,6 +273,7 @@ fn draw_ui_panels_system(
                         ui,
                         &mut layers_query,
                         &mut masks_query,
+                        &thumbnails,
                     );
                 } else {
                     warn!("Cannot read theme colors.");
