@@ -14,7 +14,10 @@
 // You should have received a copy of the GNU General Public License along
 // with Yer.  If not, see <https://www.gnu.org/licenses/>.
 
-use bevy::{asset::RenderAssetUsages, prelude::*};
+use bevy::asset::RenderAssetUsages;
+use bevy::prelude::*;
+#[cfg(test)]
+use bevy::render::RenderPlugin;
 use bevy_egui::{egui, EguiPlugin, EguiUserTextures};
 use image::{DynamicImage, Rgb, RgbImage};
 
@@ -28,6 +31,19 @@ pub struct ThumbnailPlugin;
 
 impl Plugin for ThumbnailPlugin {
     fn build(&self, app: &mut App) {
+        #[cfg(test)]
+        {
+            if !app.is_plugin_added::<AssetPlugin>() {
+                app.add_plugins(AssetPlugin::default());
+            }
+            if !app.is_plugin_added::<ImagePlugin>() {
+                app.add_plugins(ImagePlugin::default());
+            }
+            if !app.is_plugin_added::<RenderPlugin>() {
+                app.add_plugins(RenderPlugin::default());
+            }
+        }
+
         if !app.is_plugin_added::<EguiPlugin>() {
             // Do not configure Egui plugin here, do it in main if necessary.
             app.add_plugins(EguiPlugin::default());
