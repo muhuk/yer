@@ -677,6 +677,7 @@ fn reset_height_map_ui_system(
                     timer,
                 } = height_map_ui.as_mut()
                 {
+                    // FIXME: Undoing a bitmap change action causes infinite loop.
                     *bitmap_handle = original_bitmap_handle.clone();
                     *fade_amount = *original_fade_amount;
                     *transform = original_transform.clone();
@@ -1050,19 +1051,28 @@ pub fn draw_ui_for_layers(
             .last()
             .map(|l| l.layer.id());
 
-        if ui.button("Test").clicked() {
-            info!("Adding bitmap layer.");
-            commands.queue(DisplayLoadImageDialog::default().and_then(|mut entity| {
-                entity.observe(finalize_add_bitmap_layer_observer);
-            }));
+        {
+            let button_response = ui.button("New Layer");
+            egui::Popup::menu(&button_response).show(|ui| {
+                if ui.button("Constant Layer").clicked() {
+                    debug!("Adding constant layer.");
+                    commands.queue(PushAction::from(CreateLayerAction::new(
+                        LayerBundle::new_constant(),
+                        top_layer_id,
+                    )));
+                    ui.close();
+                }
+
+                if ui.button("Bitmap Layer").clicked() {
+                    debug!("Adding bitmap layer.");
+                    commands.queue(DisplayLoadImageDialog::default().and_then(|mut entity| {
+                        entity.observe(finalize_add_bitmap_layer_observer);
+                    }));
+                    ui.close();
+                }
+            });
         }
 
-        if ui.button("New Layer").clicked() {
-            commands.queue(PushAction::from(CreateLayerAction::new(
-                LayerBundle::new_constant(),
-                top_layer_id,
-            )));
-        }
         {
             let layer_ids: Vec<LayerId> = layers_query
                 .iter()
