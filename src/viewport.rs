@@ -167,7 +167,7 @@ struct ViewportFocus(#[deref] bool);
 // OBSERVERS
 
 fn viewport_background_sphere_pointer_drag_observer(
-    drag: On<Pointer<Drag>>,
+    drag: On<PointerDrag>,
     keyboard_input: Res<ButtonInput<KeyCode>>,
     mut target_transform_query: Query<&mut TargetTransform, With<Camera>>,
 ) {
@@ -274,12 +274,12 @@ fn create_viewport_camera_system(
         ))
         .observe(viewport_background_sphere_pointer_drag_observer)
         .observe(
-            |_over: On<Pointer<Over>>, mut viewport_focus: Single<&mut ViewportFocus>| {
+            |_over: On<PointerOver>, mut viewport_focus: Single<&mut ViewportFocus>| {
                 ***viewport_focus = true;
             },
         )
         .observe(
-            |_out: On<Pointer<Out>>, mut viewport_focus: Single<&mut ViewportFocus>| {
+            |_out: On<PointerOut>, mut viewport_focus: Single<&mut ViewportFocus>| {
                 ***viewport_focus = false;
             },
         );

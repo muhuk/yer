@@ -42,8 +42,8 @@ impl Plugin for PreferencesPlugin {
             Update,
             save_preferences_system.run_if(
                 on_real_timer(SAVE_DELAY)
-                    .and(resource_exists_and_changed::<Preferences>)
-                    .and(not(resource_added::<Preferences>)),
+                    .and_then(resource_exists_and_changed::<Preferences>)
+                    .and_then(not(resource_added::<Preferences>)),
             ),
         );
 

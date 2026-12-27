@@ -51,7 +51,7 @@ impl Plugin for LayerPlugin {
             FixedUpdate,
             normalize_layer_ordering_system.run_if(
                 any_match_filter::<Changed<LayerOrder>>
-                    .or(any_with_component::<NeedsLayerOrderNormalization>),
+                    .or_else(any_with_component::<NeedsLayerOrderNormalization>),
             ),
         );
     }
