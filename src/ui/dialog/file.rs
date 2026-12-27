@@ -184,7 +184,9 @@ impl FromWorld for SaveFileDialog {
 pub struct DisplayLoadFileDialog;
 
 impl Command for DisplayLoadFileDialog {
-    fn apply(self, world: &mut World) -> () {
+    type Out = ();
+
+    fn apply(self, world: &mut World) {
         let dialog = LoadFileDialog::from_world(world);
         world.spawn((
             Name::new("Load File Dialog"),
@@ -215,7 +217,9 @@ impl DisplayLoadImageDialog {
     }
 }
 
-impl Command<Result> for DisplayLoadImageDialog {
+impl Command for DisplayLoadImageDialog {
+    type Out = Result;
+
     fn apply(self, world: &mut World) -> Result {
         let dialog = LoadImageDialog::from_world(world);
         let entity = world
@@ -245,7 +249,9 @@ impl Command<Result> for DisplayLoadImageDialog {
 pub struct DisplaySaveFileDialog;
 
 impl Command for DisplaySaveFileDialog {
-    fn apply(self, world: &mut World) -> () {
+    type Out = ();
+
+    fn apply(self, world: &mut World) {
         let dialog = SaveFileDialog::from_world(world);
         world.spawn((
             Name::new("Save File Dialog"),

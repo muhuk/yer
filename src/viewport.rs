@@ -607,7 +607,7 @@ fn update_viewport_colors_system(
         theme_colors.get(&theme.colors),
         standard_materials.get_mut(&preview_mesh.0 .0),
     ) {
-        (Some(colors), Some(standard_material)) => {
+        (Some(colors), Some(mut standard_material)) => {
             standard_material.base_color =
                 colors.primary_color.with_alpha(PREVIEW_DEFAULT_FACE_ALPHA);
             preview_mesh.1.color = colors.primary_color;

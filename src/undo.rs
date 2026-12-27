@@ -136,6 +136,8 @@ impl Debug for UndoStack {
 pub struct ClearStack;
 
 impl Command for ClearStack {
+    type Out = ();
+
     fn apply(self, world: &mut World) {
         let mut undo_stack = world.resource_mut::<UndoStack>();
         undo_stack.undo_actions.clear();
@@ -150,6 +152,8 @@ impl Command for ClearStack {
 pub struct PushAction(pub Box<dyn Action>);
 
 impl Command for PushAction {
+    type Out = ();
+
     fn apply(self, world: &mut World) {
         let action = self.0;
         debug!("Pushing new action: {:?}", &action);
@@ -168,6 +172,8 @@ impl<T: Action> From<T> for PushAction {
 pub struct RedoAction;
 
 impl Command for RedoAction {
+    type Out = ();
+
     fn apply(self, world: &mut World) {
         let action = world
             .resource_mut::<UndoStack>()
@@ -186,7 +192,9 @@ impl Command for RedoAction {
 pub struct SetUndoStackSize(NonZeroUsize);
 
 impl Command for SetUndoStackSize {
-    fn apply(self, world: &mut World) -> () {
+    type Out = ();
+
+    fn apply(self, world: &mut World) {
         let mut undo_stack = world.resource_mut::<UndoStack>();
 
         if undo_stack.max_actions == self.0 {
@@ -210,6 +218,8 @@ impl Command for SetUndoStackSize {
 pub struct UndoAction;
 
 impl Command for UndoAction {
+    type Out = ();
+
     fn apply(self, world: &mut World) {
         let action = world
             .resource_mut::<UndoStack>()

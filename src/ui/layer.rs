@@ -287,6 +287,8 @@ pub(super) struct Selected;
 struct SelectLayer(Entity);
 
 impl Command for SelectLayer {
+    type Out = ();
+
     fn apply(self, world: &mut World) {
         let already_selected: Vec<Entity> = world
             .query_filtered::<Entity, With<Selected>>()

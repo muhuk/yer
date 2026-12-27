@@ -65,7 +65,9 @@ impl DisplayErrorDialog {
     }
 }
 
-impl Command<Result> for DisplayErrorDialog {
+impl Command for DisplayErrorDialog {
+    type Out = Result;
+
     fn apply(self, world: &mut World) -> Result {
         let overlay_color = world
             .resource::<Assets<ThemeColors>>()

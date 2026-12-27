@@ -82,8 +82,10 @@ impl Default for Preferences {
 
 pub struct UpdatePreferences(pub Preferences);
 
-impl Command<Result<(), BevyError>> for UpdatePreferences {
-    fn apply(self, world: &mut World) -> Result<(), BevyError> {
+impl Command for UpdatePreferences {
+    type Out = Result;
+
+    fn apply(self, world: &mut World) -> Result {
         let mut preferences = world.resource_mut::<Preferences>();
         if self.0.file_path != preferences.file_path {
             return Err("File path of the preferences do not match.".into());

@@ -89,7 +89,9 @@ impl FromWorld for PreferencesDialog {
 pub struct DisplayPreferencesDialog;
 
 impl Command for DisplayPreferencesDialog {
-    fn apply(self, world: &mut World) -> () {
+    type Out = ();
+
+    fn apply(self, world: &mut World) {
         let dialog = PreferencesDialog::from_world(world);
         world.spawn((
             Name::new("Preferences Dialog"),

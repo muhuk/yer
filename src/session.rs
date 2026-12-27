@@ -83,6 +83,8 @@ impl Session {
 pub struct InitializeNewSession;
 
 impl Command for InitializeNewSession {
+    type Out = ();
+
     fn apply(self, world: &mut World) {
         // The new session is not saved yet.
         {
@@ -100,6 +102,8 @@ impl Command for InitializeNewSession {
 pub struct LoadSession(pub PathBuf);
 
 impl Command for LoadSession {
+    type Out = ();
+
     fn apply(self, world: &mut World) {
         let path = self.0;
         info!("Loading file '{}'", path.to_str().unwrap());
@@ -114,6 +118,8 @@ impl Command for LoadSession {
 pub struct SaveSession(pub Option<PathBuf>);
 
 impl Command for SaveSession {
+    type Out = ();
+
     fn apply(self, world: &mut World) {
         let path = self
             .0

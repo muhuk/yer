@@ -233,9 +233,11 @@ fn draw_ui_panels_system(
     thumbnails: Res<Thumbnails>,
     undo_stack: Res<undo::UndoStack>,
 ) -> Result<(), BevyError> {
-    let ctx = contexts.ctx_mut()?;
+    let ctx = contexts.ctx_mut()?.clone();
 
-    egui::TopBottomPanel::top("menubar").show(ctx, |ui| {
+    let mut ui = egui::Ui::new(ctx, "main_ui".into(), egui::UiBuilder::default());
+
+    egui::Panel::top("menubar").show_inside(&mut ui, |ui| {
         draw_ui_menu(
             ui,
             &mut app_exit_events,
@@ -246,7 +248,7 @@ fn draw_ui_panels_system(
         );
     });
 
-    egui::TopBottomPanel::top("toolbar").show(ctx, |ui| {
+    egui::Panel::top("toolbar").show_inside(&mut ui, |ui| {
         if let Some(colors) = theme_colors.get(&theme.colors) {
             toolbar::draw_toolbar(&mut commands, ui, &egui_theme, colors, &undo_stack);
         } else {
@@ -254,16 +256,16 @@ fn draw_ui_panels_system(
         }
     });
 
-    egui::SidePanel::left("sidepanel_left")
+    egui::Panel::left("sidepanel_left")
         .resizable(true)
-        .show(ctx, |ui| {
+        .show_inside(&mut ui, |ui| {
             preview::draw_ui_for_preview(ui, preview_query);
             ui.allocate_rect(ui.available_rect_before_wrap(), egui::Sense::hover());
         });
 
-    egui::SidePanel::right("sidepanel_right")
+    egui::Panel::right("sidepanel_right")
         .resizable(true)
-        .show(ctx, |ui| {
+        .show_inside(&mut ui, |ui| {
             ui.with_layout(egui::Layout::top_down_justified(egui::Align::Min), |ui| {
                 if let Some(colors) = theme_colors.get(&theme.colors) {
                     layer::draw_ui_for_layers(

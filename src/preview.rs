@@ -279,6 +279,8 @@ impl Default for PreviewRegion {
 struct CalculatePreview;
 
 impl Command for CalculatePreview {
+    type Out = ();
+    
     fn apply(self, world: &mut World) {
         debug!("Calculating preview...");
         let (entity, preview_region) = world
@@ -338,6 +340,8 @@ impl Command for CalculatePreview {
 struct UpdatePreviewMesh(Entity);
 
 impl Command for UpdatePreviewMesh {
+    type Out = ();
+    
     fn apply(self, world: &mut World) {
         debug!(
             "Replacing mesh. Subdivisions is {}",
